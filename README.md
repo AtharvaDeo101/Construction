@@ -35,7 +35,7 @@ flowchart TD
 
 | Step | Script | In → Out |
 |------|--------|----------|
-| 1 | `backend/step1_extract_and_process.py` | video → frames @2 FPS → DA3 depth + poses → `transforms.json`, `depth/`, `images/`, `pointcloud/raw_cloud.ply` |
+| 1 | `backend/step1_extract_and_process.py` | video → frames @2 FPS → DA3 depth + poses → `transforms.json`, `depth/`, `images/`, `pointcloud/raw_cloud.ply` + `preview_cloud.ply` (subsampled, for the browser) |
 | 2 | `backend/step2_reconstruction.py` | raw cloud → voxel downsample + outlier removal → `mesh/mesh_for_viewer.ply` |
 | 3 | `backend/step3_path_planning.py` | cloud + poses → navigable path, overlaid on the blueprint |
 | — | `backend/blueprint.py` | standalone: fuse scan → Poisson mesh → 2D blueprint render |
@@ -63,6 +63,13 @@ your driver differs. DA3 is installed from git as an editable dep (`depth-anythi
 HF_TOKEN=<your huggingface token>   # to pull depth-anything/DA3NESTED-GIANT-LARGE
 ```
 
+| Env var | Default | Effect |
+|---------|---------|--------|
+| `HF_TOKEN` | — | pulls the DA3 weights (~6.3 GB) |
+| `CONSTRUCT_OUTPUT_DIR` | hardcoded path | scan dir step 2 reads and writes |
+| `CONSTRUCT_SHOW_VIZ` | `1` | `0` skips step 2's blocking Open3D windows (required headless) |
+| `PYTHON_BIN` | `.venv/Scripts/python.exe` | interpreter the upload route spawns |
+
 ## Run
 
 CLI:
@@ -85,17 +92,33 @@ npm run dev
 ```
 
 Upload at `/upload`. `POST /api/process-video` saves the clip to `data/uploads/`,
-creates `data/scan_<timestamp>/`, then spawns steps 1 and 2 with `.venv/Scripts/python.exe`.
-It responds only when the whole pipeline finishes — expect a long request on
-real videos.
+creates `data/scan_<timestamp>/`, then spawns steps 1 and 2 with `PYTHON_BIN`
+(`.venv/Scripts/python.exe` by default). It responds only when the whole pipeline
+finishes — expect a long request on real videos.
+
+The response carries a `scanId`; the page then renders the cloud in-browser with
+Three.js, streamed from `GET /api/scan/<scanId>/cloud` (the subsampled
+`preview_cloud.ply`, not the ~48 MB raw one).
+
+Docker:
+
+```bash
+HF_TOKEN=<token> docker compose up --build
+```
+
+One image runs both halves, because the upload route spawns Python directly on a
+shared filesystem. It needs an NVIDIA GPU via nvidia-container-toolkit; weights
+live in a named volume, and `data/`, `assets/`, `backend/` are bind-mounted so
+backend edits don't need a rebuild. Frontend changes still do.
 
 ## Layout
 
 ```
 backend/     Python pipeline steps + requirements.txt
-frontend/    Next.js app + upload API route
+frontend/    Next.js app, upload + cloud API routes, Three.js viewer
 data/        scans, uploads (gitignored)
 assets/      input videos
 docs/        tech stack notes
 output/      path JSON, animations
+Dockerfile, docker-compose.yml
 ```
