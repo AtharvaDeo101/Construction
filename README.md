@@ -2,6 +2,8 @@
 
 Generate an indoor 3D model from a video walkthrough.
 
+
+
 Point a phone camera around a room, upload the clip, and the pipeline recovers
 per-frame depth + camera poses ([Depth Anything 3](https://github.com/ByteDance-Seed/depth-anything-3)),
 fuses them into a point cloud, and reconstructs the space.
@@ -122,3 +124,5 @@ docs/        tech stack notes
 output/      path JSON, animations
 Dockerfile, docker-compose.yml
 ```
+That's it I guess. Hope ur manchine can handle it 
+
