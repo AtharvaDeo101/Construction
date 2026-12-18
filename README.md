@@ -124,5 +124,6 @@ docs/        tech stack notes
 output/      path JSON, animations
 Dockerfile, docker-compose.yml
 ```
+oo
 
 
