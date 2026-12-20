@@ -1,54 +1,68 @@
 # Construct
 
-Generate an indoor 3D model from a video walkthrough.
+**Turn a phone video of a room into a 3D model you can explore in the browser.**
 
+Walk around a room with your phone, upload the clip, and Construct works out the
+depth of the scene and where the camera was in each frame
+([Depth Anything 3](https://github.com/ByteDance-Seed/depth-anything-3)), then
+fuses everything into one coloured 3D point cloud.
 
+## At a glance
 
-Point a phone camera around a room, upload the clip, and the pipeline recovers
-per-frame depth + camera poses ([Depth Anything 3](https://github.com/ByteDance-Seed/depth-anything-3)),
-fuses them into a point cloud, and reconstructs the space.
+| | |
+|---|---|
+| **2.5 MB video → 5.8 million 3D points** | one short clip, using only 19 frames |
+| **1 in 15 frames used** | a 30 FPS video is sampled at 2 FPS |
+| **60% of points filtered out** | the least reliable depth readings are dropped (11.8M → 4.7M points on the same scan) |
+| **96% smaller in the browser** | 127 MB full scan → 5.4 MB preview (4.7M → 200K points) |
+| **1 command to run everything** | web app and AI pipeline in a single Docker image |
 
-## Pipeline
+Measured on this project's own test scans: 9 completed runs across 3 different videos.
+
+## How it works
 
 ```mermaid
-flowchart TD
-    V[video.mp4] -->|upload| API["/api/process-video<br/>(Next.js)"]
-    V -->|CLI| S1
-    API --> S1
-
-    subgraph S1 ["Step 1 — extract & process"]
-        F[frames @ 2 FPS] --> DA3[Depth Anything 3<br/>depth + camera poses]
-        DA3 --> RAW[pointcloud/raw_cloud.ply<br/>transforms.json]
-    end
-
-    subgraph S2 ["Step 2 — reconstruction"]
-        DS[voxel downsample<br/>+ outlier removal] --> MESH[mesh/mesh_for_viewer.ply]
-        DS -.WIP.-> POI[Poisson mesh<br/>floor plan]
-    end
-
-    subgraph S3 ["Step 3 — path planning"]
-        PLAN[navigable path] --> OVER[path overlaid<br/>on blueprint]
-    end
-
-    RAW --> DS
-    MESH --> PLAN
-    RAW --> PLAN
+flowchart LR
+    V[Phone video] --> F[Pick frames<br/>2 per second]
+    F --> D[Depth Anything 3<br/>depth + camera position]
+    D --> C[Drop unreliable points<br/>fuse into 3D cloud]
+    C --> P[200K-point preview]
+    P --> B[3D viewer<br/>in the browser]
 ```
 
-| Step | Script | In → Out |
-|------|--------|----------|
-| 1 | `backend/step1_extract_and_process.py` | video → frames @2 FPS → DA3 depth + poses → `transforms.json`, `depth/`, `images/`, `pointcloud/raw_cloud.ply` + `preview_cloud.ply` (subsampled, for the browser) |
-| 2 | `backend/step2_reconstruction.py` | raw cloud → voxel downsample + outlier removal → `mesh/mesh_for_viewer.ply` |
-| 3 | `backend/step3_path_planning.py` | cloud + poses → navigable path, overlaid on the blueprint |
-| — | `backend/blueprint.py` | standalone: fuse scan → Poisson mesh → 2D blueprint render |
+| Stage | Script | What it does | Status |
+|-------|--------|--------------|--------|
+| 1. Scan | `backend/step1_extract_and_process.py` | video → depth, camera poses, full 3D cloud and browser preview | Working |
+| 2. Clean-up | `backend/step2_reconstruction.py` | downsamples and removes outliers | Runs, but doesn't save its result yet; mesh and floor plan are switched off |
+| 3. Path planning | `backend/step3_path_planning.py` | A* route through a space | Demo on sample data; not connected to the web app |
+| Blueprint | `backend/blueprint.py` | standalone: scan → mesh → 2D blueprint image | Run separately |
 
-Step 2's Poisson mesh, duplicate-structure removal, and floor-plan slice are
-written but currently commented out in `main()`.
+The model gives *relative* depth, so shapes and proportions are recovered but
+distances are not in real-world metres.
 
-GPU is used where it helps: PyTorch/CUDA for DA3, CuPy for the distance math in
-DBSCAN. Everything falls back to CPU if CUDA is missing.
+## Built with
 
-## Setup
+- **AI / 3D:** Python, PyTorch, Depth Anything 3 (`DA3-LARGE-1.1`), Open3D, OpenCV
+- **Web:** Next.js 16, React 19, Three.js
+- **Deployment:** Docker with NVIDIA GPU support
+
+## Quick start (Docker)
+
+Needs an NVIDIA GPU and nvidia-container-toolkit.
+
+```bash
+HF_TOKEN=<your huggingface token> docker compose up --build
+```
+
+Open <http://localhost:3000/upload> and upload a video. The request stays open until
+the whole scan finishes, so longer videos can take a while.
+
+Scans are saved in `data/`. Backend edits apply without a rebuild; frontend edits
+need one.
+
+## Run locally
+
+Backend:
 
 ```bash
 python -m venv .venv
@@ -56,36 +70,10 @@ python -m venv .venv
 pip install -r backend/requirements.txt
 ```
 
-`backend/requirements.txt` pins CUDA 13.0 torch wheels — install a matching torch build if
-your driver differs. DA3 is installed from git as an editable dep (`depth-anything-3/`).
+`requirements.txt` pins CUDA 13.0 builds of PyTorch. Install a matching build if your
+driver differs.
 
-`.env`:
-
-```
-HF_TOKEN=<your huggingface token>   # to pull depth-anything/DA3NESTED-GIANT-LARGE
-```
-
-| Env var | Default | Effect |
-|---------|---------|--------|
-| `HF_TOKEN` | — | pulls the DA3 weights (~6.3 GB) |
-| `CONSTRUCT_OUTPUT_DIR` | hardcoded path | scan dir step 2 reads and writes |
-| `CONSTRUCT_SHOW_VIZ` | `1` | `0` skips step 2's blocking Open3D windows (required headless) |
-| `PYTHON_BIN` | `.venv/Scripts/python.exe` | interpreter the upload route spawns |
-
-## Run
-
-CLI:
-
-```bash
-python backend/step1_extract_and_process.py <video.mp4> data/scan_001
-CONSTRUCT_OUTPUT_DIR=data/scan_001 python backend/step2_reconstruction.py
-python backend/step3_path_planning.py [save_dir]
-```
-
-Both scripts fall back to hardcoded `DEFAULT_*` paths at the top of the file
-when no args are passed — edit those, or pass args.
-
-Web UI (Next.js):
+Web app:
 
 ```bash
 cd frontend
@@ -93,37 +81,31 @@ npm install
 npm run dev
 ```
 
-Upload at `/upload`. `POST /api/process-video` saves the clip to `data/uploads/`,
-creates `data/scan_<timestamp>/`, then spawns steps 1 and 2 with `PYTHON_BIN`
-(`.venv/Scripts/python.exe` by default). It responds only when the whole pipeline
-finishes — expect a long request on real videos.
+Or run the pipeline directly (PowerShell):
 
-The response carries a `scanId`; the page then renders the cloud in-browser with
-Three.js, streamed from `GET /api/scan/<scanId>/cloud` (the subsampled
-`preview_cloud.ply`, not the ~48 MB raw one).
-
-Docker:
-
-```bash
-HF_TOKEN=<token> docker compose up --build
+```powershell
+python backend/step1_extract_and_process.py <video.mp4> data/scan_001
+$env:CONSTRUCT_OUTPUT_DIR = "data/scan_001"; python backend/step2_reconstruction.py
+python backend/step3_path_planning.py <save_dir>
 ```
 
-One image runs both halves, because the upload route spawns Python directly on a
-shared filesystem. It needs an NVIDIA GPU via nvidia-container-toolkit; weights
-live in a named volume, and `data/`, `assets/`, `backend/` are bind-mounted so
-backend edits don't need a rebuild. Frontend changes still do.
+| Env var | Default | Effect |
+|---------|---------|--------|
+| `HF_TOKEN` | — | Hugging Face token for downloading the model |
+| `CONSTRUCT_OUTPUT_DIR` | hardcoded path | scan folder used by step 2 |
+| `CONSTRUCT_SHOW_VIZ` | `1` | `0` turns off step 2's pop-up 3D windows (needed without a display) |
+| `PYTHON_BIN` | `.venv/Scripts/python.exe` | Python used by the web app |
 
-## Layout
+**Filming tip:** move around the room slowly. Turning on the spot or using a tripod
+doesn't give the model enough to work with.
+
+## Project layout
 
 ```
-backend/     Python pipeline steps + requirements.txt
-frontend/    Next.js app, upload + cloud API routes, Three.js viewer
-data/        scans, uploads (gitignored)
+backend/     Python pipeline
+frontend/    Next.js app, API routes, 3D viewer
+data/        scans and uploads (not in git)
 assets/      input videos
-docs/        tech stack notes
-output/      path JSON, animations
-Dockerfile, docker-compose.yml
+docs/        technology notes
+output/      path planning results
 ```
-
-
-
