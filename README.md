@@ -1,6 +1,6 @@
 # Construct
 
-**Turn a phone video of a room into a 3D model you can explore in the browser.**
+**Turn a phone video of a room into a 3D model you can explore in the browser**
 
 Walk around a room with your phone, upload the clip, and Construct works out the
 depth of the scene and where the camera was in each frame
