@@ -99,7 +99,8 @@ python backend/step3_path_planning.py <save_dir>
 **Filming tip:** move around the room slowly. Turning on the spot or using a tripod
 doesn't give the model enough to work with.
 
-## project 
+## project layout 
+
 
 ```
 backend/     Python pipeline
